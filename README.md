@@ -1,1 +1,0 @@
-# sna-paksuzuki-syn
