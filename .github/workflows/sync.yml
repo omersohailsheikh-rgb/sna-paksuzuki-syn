@@ -25,4 +25,5 @@ jobs:
         env:
           APPS_SCRIPT_WEBHOOK_URL: ${{ secrets.APPS_SCRIPT_WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          FB_STORAGE_STATE: ${{ secrets.FB_STORAGE_STATE }}
         run: python scrape.py
