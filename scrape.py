@@ -3,8 +3,8 @@ import time
 import requests
 from playwright.sync_api import sync_playwright
 
-WEBHOOK_URL = os.environ["APPS_SCRIPT_WEBHOOK_URL"]
-WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
+WEBHOOK_URL = os.environ["APPS_SCRIPT_WEBHOOK_URL"].strip()
+WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"].strip()
 PAGE_URL = "https://www.facebook.com/SuzukiPakistan"
 
 
@@ -15,7 +15,7 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(
-            viewport={"width": 1280, "height": 900},
+            viewport={"width": 1280, "height": 1400},
             locale="en-US",
             user_agent=(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -37,22 +37,30 @@ def main():
                 except Exception:
                     pass
 
-        # Scroll to load recent posts
-        for _ in range(4):
-            page.mouse.wheel(0, 1800)
+        # Scroll deeper to load multiple posts
+        for _ in range(8):
+            page.mouse.wheel(0, 2200)
             page.wait_for_timeout(2500)
 
+        # Expand "See more" buttons so full captions are captured
+        for btn in page.locator('div[role="button"]:has-text("See more")').all()[:15]:
+            try:
+                btn.click(timeout=1000)
+            except Exception:
+                pass
+
         articles = page.locator('[role="article"]').all()
+        print(f"Found {len(articles)} article containers")
+
         for art in articles:
             try:
-                hrefs = art.locator(
-                    'a[href*="/posts/"], a[href*="/videos/"], a[href*="/reel/"], a[href*="story_fbid="]'
-                ).evaluate_all("els => els.map(e => e.href)")
-
+                hrefs = art.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
                 post_url = ""
                 for h in hrefs:
-                    clean = h.split("?")[0].rstrip("/")
-                    if "SuzukiPakistan" in clean or "/reel/" in clean:
+                    if any(k in h for k in ["/posts/", "/videos/", "/reel/", "/photo", "story_fbid=", "permalink.php"]):
+                        clean = h.split("&__cft__")[0].split("&__tn__")[0].split("?")[0].rstrip("/")
+                        if "photo.php" in h or "permalink.php" in h:
+                            clean = h.split("&__cft__")[0].split("&__tn__")[0]
                         post_url = clean
                         break
 
@@ -64,8 +72,8 @@ def main():
                 if msg_loc.count() > 0:
                     caption = msg_loc.inner_text().strip()
                 else:
-                    lines = [ln.strip() for ln in art.inner_text().splitlines() if ln.strip()]
-                    caption = " ".join(lines[:3])[:250]
+                    lines = [ln.strip() for ln in art.inner_text().splitlines() if len(ln.strip()) > 3]
+                    caption = " ".join(lines[:4])[:250]
 
                 posts.append({
                     "link": post_url,
@@ -78,6 +86,9 @@ def main():
         browser.close()
 
     print(f"Extracted {len(posts)} posts")
+    for idx, pt in enumerate(posts, 1):
+        print(f"  [{idx}] {pt['link']} -> {pt['caption'][:60]}")
+
     res = requests.post(
         WEBHOOK_URL,
         json={"secret": WEBHOOK_SECRET, "posts": posts},
