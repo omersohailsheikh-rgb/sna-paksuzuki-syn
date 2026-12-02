@@ -10,9 +10,58 @@ FB_STORAGE_STATE = os.environ.get("FB_STORAGE_STATE", "").strip()
 PAGE_URL = "https://www.facebook.com/SuzukiPakistan"
 
 
+def extract_visible_posts(page, posts, seen_keys):
+    # Hover over timestamp links so Facebook populates full /posts/ or /videos/ hrefs
+    time_links = page.locator('[role="article"] a[role="link"]').all()
+    for tl in time_links[:25]:
+        try:
+            txt = (tl.inner_text() or "").strip()
+            if any(u in txt for u in ["h", "d", "m", "Just now", "Yesterday", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]):
+                tl.hover(timeout=500)
+        except Exception:
+            pass
+
+    articles = page.locator('[role="article"]').all()
+    for art in articles:
+        try:
+            msg_loc = art.locator('[data-ad-preview="message"], [data-ad-comet-preview="message"]').first
+            if msg_loc.count() > 0:
+                caption = msg_loc.inner_text().strip()
+            else:
+                lines = [
+                    ln.strip()
+                    for ln in art.inner_text().splitlines()
+                    if len(ln.strip()) > 12 and "Suzuki Pakistan" not in ln
+                ]
+                caption = " ".join(lines[:3])[:250]
+
+            hrefs = art.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
+            post_url = ""
+            for h in hrefs:
+                if any(k in h for k in ["/posts/", "/videos/", "/reel/", "/photo", "fbid=", "story_fbid=", "permalink.php"]):
+                    clean = h.split("&__cft__")[0].split("&__tn__")[0].split("?")[0].rstrip("/")
+                    if any(k in h for k in ["photo.php", "permalink.php", "fbid=", "story_fbid="]):
+                        clean = h.split("&__cft__")[0].split("&__tn__")[0]
+                    post_url = clean
+                    break
+
+            dedupe_key = post_url or caption[:80].lower()
+            if not dedupe_key or dedupe_key in seen_keys:
+                continue
+            seen_keys.add(dedupe_key)
+
+            posts.append({
+                "link": post_url or PAGE_URL,
+                "caption": caption or "(Media / Video Post)",
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            })
+        except Exception:
+            continue
+
+
 def main():
     posts = []
-    seen_links = set()
+    seen_keys = set()
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -33,51 +82,19 @@ def main():
         page.goto(PAGE_URL, wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(5000)
 
-        # Scroll down to load multiple posts
+        print("Page title:", page.title())
+        print("Storage state loaded:", bool(FB_STORAGE_STATE))
+
         for _ in range(8):
-            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            for btn in page.locator('div[role="button"]:has-text("See more")').all()[:10]:
+                try:
+                    btn.click(timeout=500)
+                except Exception:
+                    pass
+
+            extract_visible_posts(page, posts, seen_keys)
+            page.evaluate("window.scrollBy(0, 1600)")
             page.wait_for_timeout(2500)
-
-        # Expand "See more" links
-        for btn in page.locator('div[role="button"]:has-text("See more")').all()[:25]:
-            try:
-                btn.click(timeout=1000)
-            except Exception:
-                pass
-
-        articles = page.locator('[role="article"]').all()
-        print(f"Found {len(articles)} article containers")
-
-        for art in articles:
-            try:
-                hrefs = art.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
-                post_url = ""
-                for h in hrefs:
-                    if any(k in h for k in ["/posts/", "/videos/", "/reel/", "/photo", "fbid=", "story_fbid=", "permalink.php"]):
-                        clean = h.split("&__cft__")[0].split("&__tn__")[0].split("?")[0].rstrip("/")
-                        if any(k in h for k in ["photo.php", "permalink.php", "fbid=", "story_fbid="]):
-                            clean = h.split("&__cft__")[0].split("&__tn__")[0]
-                        post_url = clean
-                        break
-
-                if not post_url or post_url in seen_links:
-                    continue
-                seen_links.add(post_url)
-
-                msg_loc = art.locator('[data-ad-preview="message"], [data-ad-comet-preview="message"]').first
-                if msg_loc.count() > 0:
-                    caption = msg_loc.inner_text().strip()
-                else:
-                    lines = [ln.strip() for ln in art.inner_text().splitlines() if len(ln.strip()) > 3]
-                    caption = " ".join(lines[:4])[:250]
-
-                posts.append({
-                    "link": post_url,
-                    "caption": caption or "(Media / Video Post)",
-                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                })
-            except Exception:
-                continue
 
         browser.close()
 
