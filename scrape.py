@@ -15,7 +15,7 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(
-            viewport={"width": 1280, "height": 1400},
+            viewport={"width": 1366, "height": 2000},
             locale="en-US",
             user_agent=(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -24,10 +24,10 @@ def main():
             ),
         )
         page = context.new_page()
-        page.goto(PAGE_URL, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(5000)
+        page.goto(PAGE_URL, wait_until="networkidle", timeout=60000)
+        page.wait_for_timeout(4000)
 
-        # Dismiss login modal if shown
+        # Dismiss or remove login modal overlay if present
         for selector in ['[aria-label="Close"]', 'div[role="dialog"] [aria-label="Close"]']:
             btn = page.locator(selector).first
             if btn.count() > 0:
@@ -37,13 +37,18 @@ def main():
                 except Exception:
                     pass
 
-        # Scroll deeper to load multiple posts
-        for _ in range(8):
-            page.mouse.wheel(0, 2200)
+        page.evaluate("""() => {
+            document.querySelectorAll('div[role="dialog"]').forEach(el => el.remove());
+            document.body.style.overflow = 'auto';
+        }""")
+
+        # Scroll down using window.scrollTo to trigger lazy-loading of older posts
+        for _ in range(10):
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
             page.wait_for_timeout(2500)
 
-        # Expand "See more" buttons so full captions are captured
-        for btn in page.locator('div[role="button"]:has-text("See more")').all()[:15]:
+        # Expand "See more" links
+        for btn in page.locator('div[role="button"]:has-text("See more")').all()[:25]:
             try:
                 btn.click(timeout=1000)
             except Exception:
@@ -57,9 +62,9 @@ def main():
                 hrefs = art.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
                 post_url = ""
                 for h in hrefs:
-                    if any(k in h for k in ["/posts/", "/videos/", "/reel/", "/photo", "story_fbid=", "permalink.php"]):
+                    if any(k in h for k in ["/posts/", "/videos/", "/reel/", "/photo", "fbid=", "story_fbid=", "permalink.php"]):
                         clean = h.split("&__cft__")[0].split("&__tn__")[0].split("?")[0].rstrip("/")
-                        if "photo.php" in h or "permalink.php" in h:
+                        if any(k in h for k in ["photo.php", "permalink.php", "fbid=", "story_fbid="]):
                             clean = h.split("&__cft__")[0].split("&__tn__")[0]
                         post_url = clean
                         break
