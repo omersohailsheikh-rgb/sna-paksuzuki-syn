@@ -1,3 +1,4 @@
+import json
 import os
 import time
 import requests
@@ -5,6 +6,7 @@ from playwright.sync_api import sync_playwright
 
 WEBHOOK_URL = os.environ["APPS_SCRIPT_WEBHOOK_URL"].strip()
 WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"].strip()
+FB_STORAGE_STATE = os.environ.get("FB_STORAGE_STATE", "").strip()
 PAGE_URL = "https://www.facebook.com/SuzukiPakistan"
 
 
@@ -14,36 +16,25 @@ def main():
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        context = browser.new_context(
-            viewport={"width": 1366, "height": 2000},
-            locale="en-US",
-            user_agent=(
+        context_kwargs = {
+            "viewport": {"width": 1366, "height": 2000},
+            "locale": "en-US",
+            "user_agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                 "AppleWebKit/537.36 (KHTML, like Gecko) "
                 "Chrome/131.0.0.0 Safari/537.36"
             ),
-        )
+        }
+        if FB_STORAGE_STATE:
+            context_kwargs["storage_state"] = json.loads(FB_STORAGE_STATE)
+
+        context = browser.new_context(**context_kwargs)
         page = context.new_page()
-        page.goto(PAGE_URL, wait_until="networkidle", timeout=60000)
-        page.wait_for_timeout(4000)
+        page.goto(PAGE_URL, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(5000)
 
-        # Dismiss or remove login modal overlay if present
-        for selector in ['[aria-label="Close"]', 'div[role="dialog"] [aria-label="Close"]']:
-            btn = page.locator(selector).first
-            if btn.count() > 0:
-                try:
-                    btn.click(timeout=2000)
-                    page.wait_for_timeout(1000)
-                except Exception:
-                    pass
-
-        page.evaluate("""() => {
-            document.querySelectorAll('div[role="dialog"]').forEach(el => el.remove());
-            document.body.style.overflow = 'auto';
-        }""")
-
-        # Scroll down using window.scrollTo to trigger lazy-loading of older posts
-        for _ in range(10):
+        # Scroll down to load multiple posts
+        for _ in range(8):
             page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
             page.wait_for_timeout(2500)
 
