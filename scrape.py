@@ -11,31 +11,38 @@ PAGE_URL = "https://www.facebook.com/SuzukiPakistan"
 
 
 def extract_visible_posts(page, posts, seen_keys):
-    # Hover over timestamp links so Facebook populates full /posts/ or /videos/ hrefs
-    time_links = page.locator('[role="article"] a[role="link"]').all()
-    for tl in time_links[:25]:
+    # Hover over timestamp links inside feed units so Facebook populates full post URLs
+    time_links = page.locator('[aria-posinset] a[role="link"], [role="article"] a[role="link"]').all()
+    for tl in time_links[:40]:
         try:
             txt = (tl.inner_text() or "").strip()
             if any(u in txt for u in ["h", "d", "m", "Just now", "Yesterday", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]):
-                tl.hover(timeout=500)
+                tl.hover(timeout=400)
         except Exception:
             pass
 
-    articles = page.locator('[role="article"]').all()
-    for art in articles:
+    # Logged-in Facebook Page feeds use [aria-posinset]; fallback to [role="article"]
+    containers = page.locator('[aria-posinset]').all()
+    if not containers:
+        containers = page.locator('[role="article"]').all()
+
+    for box in containers:
         try:
-            msg_loc = art.locator('[data-ad-preview="message"], [data-ad-comet-preview="message"]').first
+            # 1. Extract caption
+            msg_loc = box.locator('[data-ad-preview="message"], [data-ad-comet-preview="message"]').first
             if msg_loc.count() > 0:
                 caption = msg_loc.inner_text().strip()
             else:
                 lines = [
                     ln.strip()
-                    for ln in art.inner_text().splitlines()
-                    if len(ln.strip()) > 12 and "Suzuki Pakistan" not in ln
+                    for ln in box.inner_text().splitlines()
+                    if len(ln.strip()) > 15
+                    and ln.strip() not in ("Suzuki Pakistan", "Like", "Comment", "Share", "Send")
                 ]
                 caption = " ".join(lines[:3])[:250]
 
-            hrefs = art.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
+            # 2. Extract post permalink
+            hrefs = box.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
             post_url = ""
             for h in hrefs:
                 if any(k in h for k in ["/posts/", "/videos/", "/reel/", "/photo", "fbid=", "story_fbid=", "permalink.php"]):
@@ -84,11 +91,12 @@ def main():
 
         print("Page title:", page.title())
         print("Storage state loaded:", bool(FB_STORAGE_STATE))
+        print("Initial aria-posinset count:", page.locator('[aria-posinset]').count())
 
         for _ in range(8):
-            for btn in page.locator('div[role="button"]:has-text("See more")').all()[:10]:
+            for btn in page.locator('div[role="button"]:has-text("See more")').all()[:12]:
                 try:
-                    btn.click(timeout=500)
+                    btn.click(timeout=400)
                 except Exception:
                     pass
 
